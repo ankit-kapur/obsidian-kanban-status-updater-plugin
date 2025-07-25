@@ -1,5 +1,5 @@
-import { MockApp, MockWorkspaceLeaf, MockView, MockTFile } from '../mocks/obsidian';
-import { TEST_BOARD_CONFIGS, DEFAULT_SETTINGS, SELECTIVE_MONITORING_SETTINGS } from '../fixtures/test-data';
+import { DEFAULT_SETTINGS, SELECTIVE_MONITORING_SETTINGS, TEST_BOARD_CONFIGS } from '../fixtures/test-data';
+import { MockApp, MockTFile, MockView, MockWorkspaceLeaf } from '../mocks/obsidian';
 
 // Mock plugin class for integration testing
 class MockKanbanStatusUpdaterPlugin {
@@ -210,7 +210,7 @@ describe('Integration Tests - Complete Selective Monitoring Workflow', () => {
       mockPlugin.app.metadataCache.setFileCache('board-with-custom-property.md', {
         frontmatter: {
           'custom-property': true,
-          'kanban-plugin': false, // This should be ignored
+          'kanban-sync': false, // This should be ignored
           title: 'Board with Custom Property'
         }
       });

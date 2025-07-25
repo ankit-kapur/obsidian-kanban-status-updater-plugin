@@ -1,13 +1,13 @@
 import {
   App,
   Notice,
-  parseYaml,
   Plugin,
   PluginSettingTab,
   Setting,
-  stringifyYaml,
+  View,
   WorkspaceLeaf,
-  View
+  parseYaml,
+  stringifyYaml
 } from 'obsidian';
 
 // Extended interfaces for Obsidian internal properties
@@ -33,7 +33,7 @@ const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
   showNotifications: false,
   debugMode: false,  // Default to false for better performance
   selectiveBoardMonitoring: false,  // Default to false for backward compatibility
-  boardPropertyName: 'kanban-plugin'  // Default property name to check
+  boardPropertyName: 'kanban-sync'  // Default property name to check
 }
 
 export default class KanbanStatusUpdaterPlugin extends Plugin {
@@ -635,10 +635,10 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
           .setName('Board property name')
           .setDesc('The frontmatter property name to check in board files (only used when selective monitoring is enabled)')
           .addText(text => text
-              .setPlaceholder('kanban-plugin')
+              .setPlaceholder('kanban-sync')
               .setValue(this.plugin.settings.boardPropertyName)
               .onChange(async (value) => {
-                  this.plugin.settings.boardPropertyName = value || 'kanban-plugin';
+                  this.plugin.settings.boardPropertyName = value || 'kanban-sync';
                   await this.plugin.saveSettings();
               }));
 

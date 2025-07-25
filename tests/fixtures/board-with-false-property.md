@@ -1,5 +1,5 @@
 ---
-kanban-plugin: false
+kanban-sync: false
 title: "Test Board with False Property"
 ---
 

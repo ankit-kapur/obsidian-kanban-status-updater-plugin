@@ -5,7 +5,7 @@ export const TEST_BOARD_CONFIGS = {
     path: 'board-with-property.md',
     basename: 'board-with-property',
     frontmatter: {
-      'kanban-plugin': true,
+      'kanban-sync': true,
       title: 'Test Board with Property'
     },
     shouldMonitor: true
@@ -25,7 +25,7 @@ export const TEST_BOARD_CONFIGS = {
     path: 'board-with-false-property.md',
     basename: 'board-with-false-property',
     frontmatter: {
-      'kanban-plugin': false,
+      'kanban-sync': false,
       title: 'Test Board with False Property'
     },
     shouldMonitor: false
@@ -35,7 +35,7 @@ export const TEST_BOARD_CONFIGS = {
     path: 'board-with-string-property.md',
     basename: 'board-with-string-property',
     frontmatter: {
-      'kanban-plugin': 'true',
+      'kanban-sync': 'true',
       title: 'Test Board with String Property'
     },
     shouldMonitor: false
@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS = {
   showNotifications: false,
   debugMode: false,
   selectiveBoardMonitoring: false,
-  boardPropertyName: 'kanban-plugin'
+  boardPropertyName: 'kanban-sync'
 };
 
 export const SELECTIVE_MONITORING_SETTINGS = {

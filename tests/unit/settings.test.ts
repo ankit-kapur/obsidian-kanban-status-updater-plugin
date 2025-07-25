@@ -1,5 +1,5 @@
-import { MockApp, MockPlugin } from '../mocks/obsidian';
 import { DEFAULT_SETTINGS, SELECTIVE_MONITORING_SETTINGS } from '../fixtures/test-data';
+import { MockApp, MockPlugin } from '../mocks/obsidian';
 
 // We'll need to import the actual plugin class once we update it
 // For now, let's create a mock interface to test against
@@ -25,7 +25,7 @@ describe('Settings Structure', () => {
         showNotifications: false,
         debugMode: false,
         selectiveBoardMonitoring: false,
-        boardPropertyName: 'kanban-plugin'
+        boardPropertyName: 'kanban-sync'
       };
       
       // This test will fail until we implement the new settings structure
@@ -36,8 +36,8 @@ describe('Settings Structure', () => {
       expect(DEFAULT_SETTINGS.selectiveBoardMonitoring).toBe(false);
     });
 
-    it('should use "kanban-plugin" as default property name', () => {
-      expect(DEFAULT_SETTINGS.boardPropertyName).toBe('kanban-plugin');
+    it('should use "kanban-sync" as default property name', () => {
+      expect(DEFAULT_SETTINGS.boardPropertyName).toBe('kanban-sync');
     });
   });
 
@@ -73,7 +73,7 @@ describe('Settings Structure', () => {
       
       expect(loadedSettings).toEqual(testSettings);
       expect(loadedSettings.selectiveBoardMonitoring).toBe(true);
-      expect(loadedSettings.boardPropertyName).toBe('kanban-plugin');
+      expect(loadedSettings.boardPropertyName).toBe('kanban-sync');
     });
 
     it('should merge new properties with existing settings', async () => {
@@ -93,7 +93,7 @@ describe('Settings Structure', () => {
       expect(mergedSettings.showNotifications).toBe(true);
       expect(mergedSettings.debugMode).toBe(true);
       expect(mergedSettings.selectiveBoardMonitoring).toBe(false); // Should use default
-      expect(mergedSettings.boardPropertyName).toBe('kanban-plugin'); // Should use default
+      expect(mergedSettings.boardPropertyName).toBe('kanban-sync'); // Should use default
     });
   });
 });

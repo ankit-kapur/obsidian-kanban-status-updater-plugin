@@ -21,7 +21,7 @@ The Selective Board Monitoring feature allows you to choose which Kanban boards 
 ### Plugin Settings
 
 1. **Selective Board Monitoring**: Toggle to enable/disable the feature
-2. **Board Property Name**: The frontmatter property to check (default: `kanban-plugin`)
+2. **Board Property Name**: The frontmatter property to check (default: `kanban-sync`)
 
 ### Board Configuration
 
@@ -31,7 +31,7 @@ Add the specified property to your Kanban board files' frontmatter:
 
 ```yaml
 ---
-kanban-plugin: true
+kanban-sync: true
 title: "My Project Board"
 ---
 
@@ -66,7 +66,7 @@ author: "John Doe"
 
 ```yaml
 ---
-kanban-plugin: false
+kanban-sync: false
 title: "Archive Board"
 ---
 
@@ -153,7 +153,7 @@ title: "Personal Notes"
 ```yaml
 # Active project board - WILL be monitored
 ---
-kanban-plugin: true
+kanban-sync: true
 project: "Website Redesign"
 ---
 
@@ -163,7 +163,7 @@ project: "Website Redesign"
 ```yaml
 # Archive board - will NOT be monitored
 ---
-kanban-plugin: false
+kanban-sync: false
 project: "Old Project"
 archived: true
 ---

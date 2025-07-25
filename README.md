@@ -56,7 +56,7 @@ The plugin can be configured in the Settings tab:
 - **Show notifications**: Toggle notifications when a status is updated
 - **Debug mode**: Enable detailed logging to console (reduces performance, only use for troubleshooting)
 - **Selective board monitoring**: Enable to monitor only specific boards (see below)
-- **Board property name**: The frontmatter property to check when selective monitoring is enabled (default: "kanban-plugin")
+- **Board property name**: The frontmatter property to check when selective monitoring is enabled (default: "kanban-sync")
 
 There's also a "Test plugin" button that will scan for Kanban items on the active board to verify the plugin is working.
 
@@ -79,7 +79,7 @@ The selective board monitoring feature allows you to choose which Kanban boards 
 ### Setting Up Selective Monitoring
 
 1. **Enable the Feature**: In plugin settings, toggle "Selective board monitoring"
-2. **Set Property Name**: Choose the frontmatter property to check (default: `kanban-plugin`)
+2. **Set Property Name**: Choose the frontmatter property to check (default: `kanban-sync`)
 3. **Configure Your Boards**: Add the property to boards you want monitored
 
 ### Board Configuration Examples
@@ -87,7 +87,7 @@ The selective board monitoring feature allows you to choose which Kanban boards 
 **Board that WILL be monitored:**
 ```yaml
 ---
-kanban-plugin: true
+kanban-sync: true
 title: "Active Project Board"
 ---
 
@@ -97,7 +97,7 @@ title: "Active Project Board"
 **Board that will NOT be monitored:**
 ```yaml
 ---
-kanban-plugin: false
+kanban-sync: false
 title: "Archive Board"
 ---
 

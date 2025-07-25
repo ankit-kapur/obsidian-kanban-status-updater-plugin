@@ -1,5 +1,5 @@
 ---
-kanban-plugin: true
+kanban-sync: true
 title: "Test Board with Property"
 ---
 
