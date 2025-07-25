@@ -569,10 +569,24 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
 
 class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
   plugin: KanbanStatusUpdaterPlugin;
-  
+  private boardPropertyNameSetting: Setting;
+
   constructor(app: App, plugin: KanbanStatusUpdaterPlugin) {
       super(app, plugin);
       this.plugin = plugin;
+  }
+
+  private updateBoardPropertyNameState(selectiveMonitoringEnabled: boolean) {
+      if (this.boardPropertyNameSetting) {
+          // Enable/disable the setting based on selective monitoring state
+          this.boardPropertyNameSetting.setDisabled(!selectiveMonitoringEnabled);
+
+          // Update the description to reflect the current state
+          const desc = selectiveMonitoringEnabled
+              ? 'The frontmatter property name to check in board files'
+              : 'The frontmatter property name to check in board files (disabled - selective monitoring is off)';
+          this.boardPropertyNameSetting.setDesc(desc);
+      }
   }
   
   display(): void {
@@ -626,6 +640,9 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
                   this.plugin.settings.selectiveBoardMonitoring = value;
                   await this.plugin.saveSettings();
 
+                  // Update the board property name setting state
+                  this.updateBoardPropertyNameState(value);
+
                   if (value) {
                       new Notice('Selective board monitoring enabled', 3000);
                   } else {
@@ -633,7 +650,8 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
                   }
               }));
 
-      new Setting(containerEl)
+      // Store reference to board property name setting
+      this.boardPropertyNameSetting = new Setting(containerEl)
           .setName('Board property name')
           .setDesc('The frontmatter property name to check in board files (only used when selective monitoring is enabled)')
           .addText(text => text
@@ -643,6 +661,9 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
                   this.plugin.settings.boardPropertyName = value || 'kanban-sync';
                   await this.plugin.saveSettings();
               }));
+
+      // Set initial state of board property name setting
+      this.updateBoardPropertyNameState(this.plugin.settings.selectiveBoardMonitoring);
 
       // Add a test button
       new Setting(containerEl)
