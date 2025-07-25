@@ -24,12 +24,16 @@ interface KanbanStatusUpdaterSettings {
   statusPropertyName: string;
   showNotifications: boolean;
   debugMode: boolean;
+  selectiveBoardMonitoring: boolean;
+  boardPropertyName: string;
 }
 
 const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
   statusPropertyName: 'status',
   showNotifications: false,
-  debugMode: false  // Default to false for better performance
+  debugMode: false,  // Default to false for better performance
+  selectiveBoardMonitoring: false,  // Default to false for backward compatibility
+  boardPropertyName: 'kanban-plugin'  // Default property name to check
 }
 
 export default class KanbanStatusUpdaterPlugin extends Plugin {
@@ -39,6 +43,8 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
   private currentObserver: MutationObserver | null = null;
   private isProcessing = false;
   private activeKanbanBoard: HTMLElement | null = null;
+  private activeBoardFile: any | null = null;  // TFile from Obsidian API
+  private boardEligibilityCache = new Map<string, boolean>();  // Cache for board eligibility
   
   async onload() {
       console.log('Loading Kanban Status Updater plugin');
@@ -82,6 +88,9 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
   
   async saveSettings() {
       await this.saveData(this.settings);
+      // Clear eligibility cache when settings change
+      this.boardEligibilityCache.clear();
+      this.log('Cleared board eligibility cache due to settings change');
   }
   
   // Log helper with debug mode check
@@ -99,6 +108,72 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
           this.currentObserver = null;
       }
       this.activeKanbanBoard = null;
+      this.activeBoardFile = null;
+      // Clear cache when switching boards for fresh eligibility checks
+      this.boardEligibilityCache.clear();
+  }
+
+  // Get the file associated with the current active Kanban board
+  getCurrentBoardFile(): any | null {
+      const activeLeaf = this.app.workspace.getLeaf(false);
+      if (!activeLeaf) {
+          this.log('No active leaf found');
+          return null;
+      }
+
+      // Check if the view has a file property (typical for file-based views)
+      const view = activeLeaf.view as any;
+      if (view && view.file) {
+          this.log(`Found board file: ${view.file.path}`);
+          return view.file;
+      }
+
+      this.log('Active view does not have an associated file');
+      return null;
+  }
+
+  // Check if a board should be monitored based on settings and frontmatter
+  async shouldMonitorBoard(file: any): Promise<boolean> {
+      // If selective monitoring is disabled, monitor all boards
+      if (!this.settings.selectiveBoardMonitoring) {
+          this.log('Selective monitoring disabled - monitoring all boards');
+          return true;
+      }
+
+      // Check cache first
+      const cacheKey = `${file.path}:${this.settings.boardPropertyName}`;
+      if (this.boardEligibilityCache.has(cacheKey)) {
+          const cachedResult = this.boardEligibilityCache.get(cacheKey)!;
+          this.log(`Using cached eligibility for ${file.path}: ${cachedResult}`);
+          return cachedResult;
+      }
+
+      try {
+          // Get the file's metadata
+          const metadata = this.app.metadataCache.getFileCache(file);
+
+          if (!metadata || !metadata.frontmatter) {
+              this.log(`No frontmatter found for ${file.path} - skipping board`);
+              this.boardEligibilityCache.set(cacheKey, false);
+              return false;
+          }
+
+          // Check if the specified property exists and is boolean true
+          const propertyValue = metadata.frontmatter[this.settings.boardPropertyName];
+          const shouldMonitor = propertyValue === true;
+
+          this.log(`Board ${file.path}: ${this.settings.boardPropertyName} = ${propertyValue} (${typeof propertyValue}) -> ${shouldMonitor ? 'MONITOR' : 'SKIP'}`);
+
+          // Cache the result
+          this.boardEligibilityCache.set(cacheKey, shouldMonitor);
+
+          return shouldMonitor;
+      } catch (error) {
+          this.log(`Error checking board eligibility for ${file.path}: ${error.message}`);
+          // On error, default to not monitoring to be safe
+          this.boardEligibilityCache.set(cacheKey, false);
+          return false;
+      }
   }
   
   // Check if the active leaf is a Kanban board
@@ -146,10 +221,26 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
         const kanbanBoard = contentEl.querySelector('.kanban-plugin__board');
         if (kanbanBoard) {
             this.log('Found active Kanban board, setting up observer');
-            
+
             // Store reference to active board
             this.activeKanbanBoard = kanbanBoard as HTMLElement;
-            
+
+            // Also capture the board file
+            this.activeBoardFile = this.getCurrentBoardFile();
+            if (this.activeBoardFile) {
+                this.log(`Active board file: ${this.activeBoardFile.path}`);
+
+                // Check eligibility and show status if selective monitoring is enabled
+                if (this.settings.selectiveBoardMonitoring) {
+                    this.shouldMonitorBoard(this.activeBoardFile).then(shouldMonitor => {
+                        if (this.settings.showNotifications && this.settings.debugMode) {
+                            const status = shouldMonitor ? 'will be monitored' : 'will be skipped';
+                            new Notice(`Board "${this.activeBoardFile.basename}" ${status} (selective monitoring)`, 3000);
+                        }
+                    });
+                }
+            }
+
             // Set up observer only for this board
             this.setupObserverForBoard(kanbanBoard as HTMLElement);
         } else {
@@ -290,12 +381,33 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       }
   }
   
-  processElement(element: HTMLElement) {
+  async processElement(element: HTMLElement) {
       try {
           // Only process if inside our active Kanban board
           if (!this.activeKanbanBoard || !element.closest('.kanban-plugin__board')) {
               this.log('Element NOT in active Kanban board. Skipping.');
               return;
+          }
+
+          // Check if this board should be monitored
+          if (this.activeBoardFile) {
+              const shouldMonitor = await this.shouldMonitorBoard(this.activeBoardFile);
+              if (!shouldMonitor) {
+                  this.log(`Board ${this.activeBoardFile.path} is not eligible for monitoring. Skipping.`);
+
+                  // Show notification if enabled and in debug mode
+                  if (this.settings.showNotifications && this.settings.debugMode) {
+                      new Notice(`Kanban board "${this.activeBoardFile.basename}" skipped (selective monitoring)`, 2000);
+                  }
+                  return;
+              } else {
+                  this.log(`Board ${this.activeBoardFile.path} is eligible for monitoring. Processing.`);
+              }
+          } else {
+              this.log('No active board file found - cannot check eligibility');
+              if (this.settings.selectiveBoardMonitoring) {
+                  this.log('Warning: Selective monitoring enabled but no board file detected');
+              }
           }
           
           // Use different strategies to find the Kanban item
@@ -503,6 +615,33 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
                   }
               }));
       
+      new Setting(containerEl)
+          .setName('Selective board monitoring')
+          .setDesc('Only monitor boards with a specific property set to true. When disabled, all boards are monitored.')
+          .addToggle(toggle => toggle
+              .setValue(this.plugin.settings.selectiveBoardMonitoring)
+              .onChange(async (value) => {
+                  this.plugin.settings.selectiveBoardMonitoring = value;
+                  await this.plugin.saveSettings();
+
+                  if (value) {
+                      new Notice('Selective board monitoring enabled', 3000);
+                  } else {
+                      new Notice('Selective board monitoring disabled - all boards will be monitored', 3000);
+                  }
+              }));
+
+      new Setting(containerEl)
+          .setName('Board property name')
+          .setDesc('The frontmatter property name to check in board files (only used when selective monitoring is enabled)')
+          .addText(text => text
+              .setPlaceholder('kanban-plugin')
+              .setValue(this.plugin.settings.boardPropertyName)
+              .onChange(async (value) => {
+                  this.plugin.settings.boardPropertyName = value || 'kanban-plugin';
+                  await this.plugin.saveSettings();
+              }));
+
       // Add a test button
       new Setting(containerEl)
           .setName('Test plugin')
