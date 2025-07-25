@@ -389,25 +389,27 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
               return;
           }
 
-          // Check if this board should be monitored
-          if (this.activeBoardFile) {
-              const shouldMonitor = await this.shouldMonitorBoard(this.activeBoardFile);
-              if (!shouldMonitor) {
-                  this.log(`Board ${this.activeBoardFile.path} is not eligible for monitoring. Skipping.`);
+          // Check if this board should be monitored (only when selective monitoring is enabled)
+          if (this.settings.selectiveBoardMonitoring) {
+              if (this.activeBoardFile) {
+                  const shouldMonitor = await this.shouldMonitorBoard(this.activeBoardFile);
+                  if (!shouldMonitor) {
+                      this.log(`Board ${this.activeBoardFile.path} is not eligible for monitoring. Skipping.`);
 
-                  // Show notification if enabled and in debug mode
-                  if (this.settings.showNotifications && this.settings.debugMode) {
-                      new Notice(`Kanban board "${this.activeBoardFile.basename}" skipped (selective monitoring)`, 2000);
+                      // Show notification if enabled and in debug mode
+                      if (this.settings.showNotifications && this.settings.debugMode) {
+                          new Notice(`Kanban board "${this.activeBoardFile.basename}" skipped (selective monitoring)`, 2000);
+                      }
+                      return;
+                  } else {
+                      this.log(`Board ${this.activeBoardFile.path} is eligible for monitoring. Processing.`);
                   }
-                  return;
               } else {
-                  this.log(`Board ${this.activeBoardFile.path} is eligible for monitoring. Processing.`);
+                  this.log('Warning: Selective monitoring enabled but no board file detected - skipping');
+                  return;
               }
           } else {
-              this.log('No active board file found - cannot check eligibility');
-              if (this.settings.selectiveBoardMonitoring) {
-                  this.log('Warning: Selective monitoring enabled but no board file detected');
-              }
+              this.log('Selective monitoring disabled - processing all boards');
           }
           
           // Use different strategies to find the Kanban item

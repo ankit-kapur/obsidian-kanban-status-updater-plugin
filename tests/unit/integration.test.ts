@@ -42,11 +42,15 @@ class MockKanbanStatusUpdaterPlugin {
   }
   
   async processElement(element: HTMLElement): Promise<boolean> {
-    // Simulate the eligibility check
-    if (this.activeBoardFile) {
-      const shouldMonitor = await this.shouldMonitorBoard(this.activeBoardFile);
-      if (!shouldMonitor) {
-        return false; // Skipped
+    // Simulate the eligibility check (only when selective monitoring is enabled)
+    if (this.settings.selectiveBoardMonitoring) {
+      if (this.activeBoardFile) {
+        const shouldMonitor = await this.shouldMonitorBoard(this.activeBoardFile);
+        if (!shouldMonitor) {
+          return false; // Skipped
+        }
+      } else {
+        return false; // No board file and selective monitoring enabled
       }
     }
     return true; // Processed
@@ -80,30 +84,38 @@ describe('Integration Tests - Complete Selective Monitoring Workflow', () => {
         frontmatter: TEST_BOARD_CONFIGS.withProperty.frontmatter
       });
       mockPlugin.setActiveBoardFile(boardWithProperty);
-      
+
       const mockElement = document.createElement('div');
       const result1 = await mockPlugin.processElement(mockElement);
       expect(result1).toBe(true);
-      
+
       // Test with board that has property = false
       const boardWithFalseProperty = new MockTFile('board-with-false-property.md', 'board-with-false-property');
       mockPlugin.app.metadataCache.setFileCache('board-with-false-property.md', {
         frontmatter: TEST_BOARD_CONFIGS.withFalseProperty.frontmatter
       });
       mockPlugin.setActiveBoardFile(boardWithFalseProperty);
-      
+
       const result2 = await mockPlugin.processElement(mockElement);
       expect(result2).toBe(true);
-      
+
       // Test with board without property
       const boardWithoutProperty = new MockTFile('board-without-property.md', 'board-without-property');
       mockPlugin.app.metadataCache.setFileCache('board-without-property.md', {
         frontmatter: TEST_BOARD_CONFIGS.withoutProperty.frontmatter
       });
       mockPlugin.setActiveBoardFile(boardWithoutProperty);
-      
+
       const result3 = await mockPlugin.processElement(mockElement);
       expect(result3).toBe(true);
+
+      // Test with board that has NO frontmatter at all
+      const boardWithNoFrontmatter = new MockTFile('board-no-frontmatter.md', 'board-no-frontmatter');
+      // Don't set any metadata cache for this file
+      mockPlugin.setActiveBoardFile(boardWithNoFrontmatter);
+
+      const result4 = await mockPlugin.processElement(mockElement);
+      expect(result4).toBe(true);
     });
   });
 
