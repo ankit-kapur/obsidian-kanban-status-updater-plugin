@@ -26,6 +26,7 @@ interface KanbanStatusUpdaterSettings {
   debugMode: boolean;
   selectiveBoardMonitoring: boolean;
   boardPropertyName: string;
+  allowBoardSpecificPropertyName: boolean;
 }
 
 const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
@@ -33,7 +34,8 @@ const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
   showNotifications: false,
   debugMode: false,  // Default to false for better performance
   selectiveBoardMonitoring: false,  // Default to false for backward compatibility
-  boardPropertyName: 'kanban-sync'  // Default property name to check
+  boardPropertyName: 'kanban-sync',  // Default property name to check
+  allowBoardSpecificPropertyName: false  // Default to false for backward compatibility
 }
 
 export default class KanbanStatusUpdaterPlugin extends Plugin {
@@ -66,7 +68,12 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       this.registerEvent(
           this.app.workspace.on('active-leaf-change', this.onActiveLeafChange.bind(this))
       );
-      
+
+      // Watch for metadata changes to refresh board-specific settings
+      this.registerEvent(
+          this.app.metadataCache.on('changed', this.onMetadataChanged.bind(this))
+      );
+
       // Initial check for active Kanban board
       this.app.workspace.onLayoutReady(() => {
           this.checkForActiveKanbanBoard();
@@ -91,6 +98,9 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       // Clear eligibility cache when settings change
       this.boardEligibilityCache.clear();
       this.log('Cleared board eligibility cache due to settings change');
+
+      // Refresh board metadata to pick up any changes immediately
+      this.refreshBoardMetadata();
   }
   
   // Log helper with debug mode check
@@ -113,6 +123,45 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       this.boardEligibilityCache.clear();
   }
 
+  // Force refresh of board metadata and caches
+  refreshBoardMetadata() {
+      this.log('Refreshing board metadata and clearing caches');
+
+      // Clear eligibility cache
+      this.boardEligibilityCache.clear();
+
+      // If we have an active board file, refresh its metadata
+      if (this.activeBoardFile) {
+          // The metadata cache will be automatically updated when files change
+          this.log(`Refreshed metadata for active board: ${this.activeBoardFile.path}`);
+      }
+
+      // Re-detect the current board to ensure we have the latest file reference
+      this.checkForActiveKanbanBoard();
+  }
+
+  // Handle metadata cache changes
+  onMetadataChanged(file: any) {
+      // Only care about changes to the active board file
+      if (this.activeBoardFile && file.path === this.activeBoardFile.path) {
+          this.log(`Metadata changed for active board: ${file.path}`);
+
+          // Clear caches related to this board
+          this.boardEligibilityCache.clear();
+
+          // If board-specific property names are enabled, log the change
+          if (this.settings.allowBoardSpecificPropertyName) {
+              const newPropertyName = this.getPropertyNameForBoard(file);
+              this.log(`Board property name updated to: ${newPropertyName}`);
+
+              // Show notification if enabled and in debug mode
+              if (this.settings.showNotifications && this.settings.debugMode) {
+                  new Notice(`Board property updated: now using "${newPropertyName}"`, 3000);
+              }
+          }
+      }
+  }
+
   // Get the file associated with the current active Kanban board
   getCurrentBoardFile(): any | null {
       const activeLeaf = this.app.workspace.getLeaf(false);
@@ -130,6 +179,39 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
 
       this.log('Active view does not have an associated file');
       return null;
+  }
+
+  // Get the property name to update for a specific board
+  getPropertyNameForBoard(file: any): string {
+      // If board-specific property names are disabled, use default
+      if (!this.settings.allowBoardSpecificPropertyName) {
+          this.log(`Board-specific property names disabled - using default: ${this.settings.statusPropertyName}`);
+          return this.settings.statusPropertyName;
+      }
+
+      try {
+          // Get the file's metadata
+          const metadata = this.app.metadataCache.getFileCache(file);
+
+          if (!metadata || !metadata.frontmatter) {
+              this.log(`No frontmatter found for ${file.path} - using default property: ${this.settings.statusPropertyName}`);
+              return this.settings.statusPropertyName;
+          }
+
+          // Check if the board specifies a custom property name
+          const customPropertyName = metadata.frontmatter['kanban-sync-property-name'];
+
+          if (customPropertyName && typeof customPropertyName === 'string' && customPropertyName.trim()) {
+              this.log(`Board ${file.path} specifies custom property: ${customPropertyName}`);
+              return customPropertyName.trim();
+          } else {
+              this.log(`Board ${file.path} has no custom property specified - using default: ${this.settings.statusPropertyName}`);
+              return this.settings.statusPropertyName;
+          }
+      } catch (error) {
+          this.log(`Error getting property name for ${file.path}: ${error.message} - using default: ${this.settings.statusPropertyName}`);
+          return this.settings.statusPropertyName;
+      }
   }
 
   // Check if a board should be monitored based on settings and frontmatter
@@ -478,59 +560,62 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
           
           this.log(`Processing card with link to "${linkPath}" in column "${columnName}"`);
           
+          // Get the property name to update for this board
+          const propertyName = this.getPropertyNameForBoard(this.activeBoardFile);
+
           // Update the linked note's status
-          this.updateNoteStatus(linkPath, columnName);
+          this.updateNoteStatus(linkPath, columnName, propertyName);
           
       } catch (error) {
           this.log(`Error in processKanbanItem: ${error.message}`);
       }
   }
   
-  async updateNoteStatus(notePath: string, status: string) {
+  async updateNoteStatus(notePath: string, status: string, propertyName: string = this.settings.statusPropertyName) {
       try {
           // Find the linked file
           const file = this.app.metadataCache.getFirstLinkpathDest(notePath, '');
-          
+
           if (!file) {
               if (this.settings.showNotifications) {
                   new Notice(`⚠️ Note "${notePath}" not found`, 3000);
               }
               return;
           }
-          
+
           // Get current status if it exists
           const metadata = this.app.metadataCache.getFileCache(file);
           let oldStatus = null;
-          
-          if (metadata?.frontmatter && metadata.frontmatter[this.settings.statusPropertyName]) {
-              oldStatus = metadata.frontmatter[this.settings.statusPropertyName];
+
+          if (metadata?.frontmatter && metadata.frontmatter[propertyName]) {
+              oldStatus = metadata.frontmatter[propertyName];
           }
-          
+
           // Only update if status has changed
           if (oldStatus !== status) {
               // Use the processFrontMatter API to update the frontmatter
               await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-                  // Set the status property
-                  frontmatter[this.settings.statusPropertyName] = status;
+                  // Set the status property (will create it if it doesn't exist)
+                  frontmatter[propertyName] = status;
               });
-              
+
               // Show notification if enabled
               if (this.settings.showNotifications) {
                   if (oldStatus) {
-                      new Notice(`Updated ${this.settings.statusPropertyName}: "${oldStatus}" → "${status}" for ${file.basename}`, 3000);
+                      new Notice(`Updated ${propertyName}: "${oldStatus}" → "${status}" for ${file.basename}`, 3000);
                   } else {
-                      new Notice(`Set ${this.settings.statusPropertyName}: "${status}" for ${file.basename}`, 3000);
+                      new Notice(`Set ${propertyName}: "${status}" for ${file.basename}`, 3000);
                   }
               }
-              
-              this.log(`Updated status for ${file.basename} to "${status}"`);
+
+              this.log(`Updated ${propertyName} for ${file.basename} to "${status}"`);
           } else {
-              this.log(`Status already set to "${status}" for ${file.basename}, skipping update`);
+              this.log(`${propertyName} already set to "${status}" for ${file.basename}, skipping update`);
           }
       } catch (error) {
-          this.log(`Error updating note status: ${error.message}`);
+          this.log(`Error updating note ${propertyName}: ${error.message}`);
           if (this.settings.showNotifications) {
-              new Notice(`⚠️ Error updating status: ${error.message}`, 3000);
+              new Notice(`⚠️ Error updating ${propertyName}: ${error.message}`, 3000);
           }
       }
   }
@@ -664,6 +749,33 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
 
       // Set initial state of board property name setting
       this.updateBoardPropertyNameState(this.plugin.settings.selectiveBoardMonitoring);
+
+      new Setting(containerEl)
+          .setName('Allow board-specific property names')
+          .setDesc('Allow each board to specify which property should be updated in linked notes using "kanban-sync-property-name" in the board\'s frontmatter. When disabled, all boards use the default status property name.')
+          .addToggle(toggle => toggle
+              .setValue(this.plugin.settings.allowBoardSpecificPropertyName)
+              .onChange(async (value) => {
+                  this.plugin.settings.allowBoardSpecificPropertyName = value;
+                  await this.plugin.saveSettings();
+
+                  if (value) {
+                      new Notice('Board-specific property names enabled - board metadata refreshed', 3000);
+                  } else {
+                      new Notice('Board-specific property names disabled - using default property name for all boards', 3000);
+                  }
+              }));
+
+      // Add refresh button for board metadata
+      new Setting(containerEl)
+          .setName('Refresh board metadata')
+          .setDesc('Manually refresh the current board\'s metadata to pick up changes to kanban-sync-property-name immediately')
+          .addButton(button => button
+              .setButtonText('Refresh Now')
+              .onClick(() => {
+                  this.plugin.refreshBoardMetadata();
+                  new Notice('Board metadata refreshed', 2000);
+              }));
 
       // Add a test button
       new Setting(containerEl)

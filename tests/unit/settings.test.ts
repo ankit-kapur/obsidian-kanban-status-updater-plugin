@@ -9,6 +9,7 @@ interface KanbanStatusUpdaterSettings {
   debugMode: boolean;
   selectiveBoardMonitoring: boolean;
   boardPropertyName: string;
+  allowBoardSpecificPropertyName: boolean;
 }
 
 describe('Settings Structure', () => {
@@ -25,7 +26,8 @@ describe('Settings Structure', () => {
         showNotifications: false,
         debugMode: false,
         selectiveBoardMonitoring: false,
-        boardPropertyName: 'kanban-sync'
+        boardPropertyName: 'kanban-sync',
+        allowBoardSpecificPropertyName: false
       };
       
       // This test will fail until we implement the new settings structure
@@ -38,6 +40,10 @@ describe('Settings Structure', () => {
 
     it('should use "kanban-sync" as default property name', () => {
       expect(DEFAULT_SETTINGS.boardPropertyName).toBe('kanban-sync');
+    });
+
+    it('should disable board-specific property names by default', () => {
+      expect(DEFAULT_SETTINGS.allowBoardSpecificPropertyName).toBe(false);
     });
   });
 
@@ -115,6 +121,7 @@ function mergeWithDefaults(loadedSettings: any): KanbanStatusUpdaterSettings {
     showNotifications: loadedSettings.showNotifications !== undefined ? loadedSettings.showNotifications : DEFAULT_SETTINGS.showNotifications,
     debugMode: loadedSettings.debugMode !== undefined ? loadedSettings.debugMode : DEFAULT_SETTINGS.debugMode,
     selectiveBoardMonitoring: loadedSettings.selectiveBoardMonitoring !== undefined ? loadedSettings.selectiveBoardMonitoring : DEFAULT_SETTINGS.selectiveBoardMonitoring,
-    boardPropertyName: loadedSettings.boardPropertyName || DEFAULT_SETTINGS.boardPropertyName
+    boardPropertyName: loadedSettings.boardPropertyName || DEFAULT_SETTINGS.boardPropertyName,
+    allowBoardSpecificPropertyName: loadedSettings.allowBoardSpecificPropertyName !== undefined ? loadedSettings.allowBoardSpecificPropertyName : DEFAULT_SETTINGS.allowBoardSpecificPropertyName
   };
 }

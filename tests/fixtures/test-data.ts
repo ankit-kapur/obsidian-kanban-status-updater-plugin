@@ -39,6 +39,30 @@ export const TEST_BOARD_CONFIGS = {
       title: 'Test Board with String Property'
     },
     shouldMonitor: false
+  },
+
+  withCustomPropertyName: {
+    path: 'board-with-custom-property-name.md',
+    basename: 'board-with-custom-property-name',
+    frontmatter: {
+      'kanban-sync': true,
+      'kanban-sync-property-name': 'quarter',
+      title: 'Planning Kanban'
+    },
+    shouldMonitor: true,
+    customPropertyName: 'quarter'
+  },
+
+  withInvalidCustomPropertyName: {
+    path: 'board-with-invalid-custom-property-name.md',
+    basename: 'board-with-invalid-custom-property-name',
+    frontmatter: {
+      'kanban-sync': true,
+      'kanban-sync-property-name': '',  // Empty string should fall back to default
+      title: 'Board with Invalid Custom Property'
+    },
+    shouldMonitor: true,
+    customPropertyName: null  // Should use default
   }
 };
 
@@ -47,7 +71,8 @@ export const DEFAULT_SETTINGS = {
   showNotifications: false,
   debugMode: false,
   selectiveBoardMonitoring: false,
-  boardPropertyName: 'kanban-sync'
+  boardPropertyName: 'kanban-sync',
+  allowBoardSpecificPropertyName: false
 };
 
 export const SELECTIVE_MONITORING_SETTINGS = {
