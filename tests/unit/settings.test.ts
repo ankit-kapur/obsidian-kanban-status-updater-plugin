@@ -10,6 +10,7 @@ interface KanbanStatusUpdaterSettings {
   selectiveBoardMonitoring: boolean;
   boardPropertyName: string;
   allowBoardSpecificPropertyName: boolean;
+  linkedNoteUpdateMode: 'first' | 'all';
 }
 
 describe('Settings Structure', () => {
@@ -27,7 +28,8 @@ describe('Settings Structure', () => {
         debugMode: false,
         selectiveBoardMonitoring: false,
         boardPropertyName: 'kanban-sync',
-        allowBoardSpecificPropertyName: false
+        allowBoardSpecificPropertyName: false,
+        linkedNoteUpdateMode: 'first'
       };
       
       // This test will fail until we implement the new settings structure
@@ -44,6 +46,10 @@ describe('Settings Structure', () => {
 
     it('should disable board-specific property names by default', () => {
       expect(DEFAULT_SETTINGS.allowBoardSpecificPropertyName).toBe(false);
+    });
+
+    it('should use "first" as default linked note update mode', () => {
+      expect(DEFAULT_SETTINGS.linkedNoteUpdateMode).toBe('first');
     });
   });
 
@@ -122,6 +128,7 @@ function mergeWithDefaults(loadedSettings: any): KanbanStatusUpdaterSettings {
     debugMode: loadedSettings.debugMode !== undefined ? loadedSettings.debugMode : DEFAULT_SETTINGS.debugMode,
     selectiveBoardMonitoring: loadedSettings.selectiveBoardMonitoring !== undefined ? loadedSettings.selectiveBoardMonitoring : DEFAULT_SETTINGS.selectiveBoardMonitoring,
     boardPropertyName: loadedSettings.boardPropertyName || DEFAULT_SETTINGS.boardPropertyName,
-    allowBoardSpecificPropertyName: loadedSettings.allowBoardSpecificPropertyName !== undefined ? loadedSettings.allowBoardSpecificPropertyName : DEFAULT_SETTINGS.allowBoardSpecificPropertyName
+    allowBoardSpecificPropertyName: loadedSettings.allowBoardSpecificPropertyName !== undefined ? loadedSettings.allowBoardSpecificPropertyName : DEFAULT_SETTINGS.allowBoardSpecificPropertyName,
+    linkedNoteUpdateMode: loadedSettings.linkedNoteUpdateMode || DEFAULT_SETTINGS.linkedNoteUpdateMode
   };
 }

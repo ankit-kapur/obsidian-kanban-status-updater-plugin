@@ -72,7 +72,8 @@ export const DEFAULT_SETTINGS = {
   debugMode: false,
   selectiveBoardMonitoring: false,
   boardPropertyName: 'kanban-sync',
-  allowBoardSpecificPropertyName: false
+  allowBoardSpecificPropertyName: false,
+  linkedNoteUpdateMode: 'first'
 };
 
 export const SELECTIVE_MONITORING_SETTINGS = {

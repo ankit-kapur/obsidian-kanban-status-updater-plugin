@@ -27,6 +27,7 @@ interface KanbanStatusUpdaterSettings {
   selectiveBoardMonitoring: boolean;
   boardPropertyName: string;
   allowBoardSpecificPropertyName: boolean;
+  linkedNoteUpdateMode: 'first' | 'all';
 }
 
 const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
@@ -35,7 +36,8 @@ const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
   debugMode: false,  // Default to false for better performance
   selectiveBoardMonitoring: false,  // Default to false for backward compatibility
   boardPropertyName: 'kanban-sync',  // Default property name to check
-  allowBoardSpecificPropertyName: false  // Default to false for backward compatibility
+  allowBoardSpecificPropertyName: false,  // Default to false for backward compatibility
+  linkedNoteUpdateMode: 'first'  // Default to first note for backward compatibility
 }
 
 export default class KanbanStatusUpdaterPlugin extends Plugin {
@@ -522,50 +524,73 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       }
   }
   
+  // Extract linked notes from a Kanban item based on update mode setting
+  extractLinkedNotes(itemElement: HTMLElement): string[] {
+      const linkedNotes: string[] = [];
+
+      if (this.settings.linkedNoteUpdateMode === 'first') {
+          // Original behavior - find only the first internal link
+          const internalLink = itemElement.querySelector('.kanban-plugin__item-title .kanban-plugin__item-markdown a.internal-link');
+          if (internalLink) {
+              const linkPath = internalLink.getAttribute('data-href') || internalLink.getAttribute('href');
+              if (linkPath) {
+                  linkedNotes.push(linkPath);
+                  this.log(`Found first internal link: ${linkPath}`);
+              }
+          }
+      } else {
+          // New behavior - find all internal links in the card
+          const internalLinks = itemElement.querySelectorAll('.kanban-plugin__item-title .kanban-plugin__item-markdown a.internal-link');
+          internalLinks.forEach((link, index) => {
+              const linkPath = link.getAttribute('data-href') || link.getAttribute('href');
+              if (linkPath) {
+                  linkedNotes.push(linkPath);
+                  this.log(`Found internal link ${index + 1}: ${linkPath}`);
+              }
+          });
+      }
+
+      return linkedNotes;
+  }
+
   processKanbanItem(itemElement: HTMLElement) { // itemElement will be of class `kanban-plugin__item`
       try {
+          // Extract linked notes based on the update mode setting
+          const linkedNotes = this.extractLinkedNotes(itemElement);
 
-          // TODO: Select the title
-          const internalLink = itemElement.querySelector('.kanban-plugin__item-title .kanban-plugin__item-markdown a.internal-link');
-          
-          if (!internalLink) {
-            this.log('🚫 No internal link found in item');
-            return;
+          if (linkedNotes.length === 0) {
+              this.log('🚫 No internal links found in item');
+              return;
           }
-          this.log(`Found internal link: ${internalLink.textContent}`);
-          
-          // Get the link path from data-href or href attribute
-          const linkPath = internalLink.getAttribute('data-href') || 
-                          internalLink.getAttribute('href');
-                          
-          if (!linkPath) return;
-          this.log(`🔗 Link path: ${linkPath}`);
+
+          this.log(`Found ${linkedNotes.length} internal link(s) in ${this.settings.linkedNoteUpdateMode} mode`);
 
           // Find the lane (column) this item is in
           const lane = itemElement.closest('.kanban-plugin__lane');
-          if (!lane) { 
+          if (!lane) {
             this.log('🚫 No lane found for item');
-            return; 
+            return;
           }
-          
+
           // Get column name from the lane header
           const laneHeader = lane.querySelector('.kanban-plugin__lane-header-wrapper .kanban-plugin__lane-title');
-          if (!laneHeader) { 
+          if (!laneHeader) {
             this.log('🚫 No laneHeader found for item');
-            return; 
+            return;
           }
-          
+
           const columnName = laneHeader.textContent.trim();
           this.log(`✅ Got lane name: ${columnName}`);
-          
-          this.log(`Processing card with link to "${linkPath}" in column "${columnName}"`);
-          
+
           // Get the property name to update for this board
           const propertyName = this.getPropertyNameForBoard(this.activeBoardFile);
 
-          // Update the linked note's status
-          this.updateNoteStatus(linkPath, columnName, propertyName);
-          
+          // Update all linked notes
+          for (const linkPath of linkedNotes) {
+              this.log(`Processing card with link to "${linkPath}" in column "${columnName}"`);
+              this.updateNoteStatus(linkPath, columnName, propertyName);
+          }
+
       } catch (error) {
           this.log(`Error in processKanbanItem: ${error.message}`);
       }
@@ -776,6 +801,35 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
                   this.plugin.refreshBoardMetadata();
                   new Notice('Board metadata refreshed', 2000);
               }));
+
+      new Setting(containerEl)
+          .setName('Linked note update mode')
+          .setDesc('Choose which linked notes to update when a card is moved between columns')
+          .addDropdown(dropdown => dropdown
+              .addOption('first', 'First linked note')
+              .addOption('all', 'All linked notes')
+              .setValue(this.plugin.settings.linkedNoteUpdateMode)
+              .onChange(async (value: 'first' | 'all') => {
+                  this.plugin.settings.linkedNoteUpdateMode = value;
+                  await this.plugin.saveSettings();
+
+                  if (value === 'first') {
+                      new Notice('Update mode: First linked note only', 3000);
+                  } else {
+                      new Notice('Update mode: All linked notes in card', 3000);
+                  }
+              }));
+
+      // Add description for the linked note update mode
+      const linkedNoteDesc = containerEl.createDiv();
+      linkedNoteDesc.style.marginTop = '-10px';
+      linkedNoteDesc.style.marginBottom = '20px';
+      linkedNoteDesc.style.fontSize = '0.9em';
+      linkedNoteDesc.style.color = 'var(--text-muted)';
+      linkedNoteDesc.innerHTML = `
+          <strong>First Linked Note (Default)</strong> - Updates only the property of the first linked note that appears in the card from top to bottom, left to right. E.g: [[Note A]] and [[Note B]] → Only [[Note A]] is updated.<br><br>
+          <strong>All Linked Notes</strong> - Updates all notes in the card. E.g: [[Note A]] and [[Note B]] → Both notes will be updated.
+      `;
 
       // Add a test button
       new Setting(containerEl)

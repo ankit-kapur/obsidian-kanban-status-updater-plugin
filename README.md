@@ -19,6 +19,8 @@ Alternative I found to this ([MetaEdit plugin](https://github.com/chhoumann/Meta
 - Visual feedback when properties are updated
 - Debug mode for troubleshooting
 - **Selective board monitoring**: Choose which boards to monitor based on frontmatter properties
+- **Board-specific property names**: Each board can specify which property to update in linked notes
+- **Flexible linked note updates**: Choose between updating first note only or all notes in a card
 
 ## Installation
 
@@ -57,6 +59,8 @@ The plugin can be configured in the Settings tab:
 - **Debug mode**: Enable detailed logging to console (reduces performance, only use for troubleshooting)
 - **Selective board monitoring**: Enable to monitor only specific boards (see below)
 - **Board property name**: The frontmatter property to check when selective monitoring is enabled (default: "kanban-sync")
+- **Allow board-specific property names**: Enable boards to specify custom property names via frontmatter
+- **Linked note update mode**: Choose between updating first note only or all notes in a card
 
 There's also a "Test plugin" button that will scan for Kanban items on the active board to verify the plugin is working.
 
@@ -119,6 +123,93 @@ title: "Personal Notes"
 - Any other value (`false`, `null`, numbers, etc.) means the board will be ignored
 - When selective monitoring is disabled, all boards are monitored (default behavior)
 
+## Board-Specific Property Names
+
+This feature allows each board to specify which property should be updated in linked notes, enabling multi-dimensional project management.
+
+### How It Works
+
+**Default Behavior (Feature Disabled):**
+- All boards update the same property (default: "status")
+- Consistent across all boards
+
+**Board-Specific Properties (Feature Enabled):**
+- Each board can specify its own property using `kanban-sync-property-name` in frontmatter
+- Different boards can update different properties in the same linked notes
+
+### Examples
+
+**Planning Board:**
+```yaml
+---
+kanban-sync: true
+kanban-sync-property-name: quarter
+---
+```
+Updates the `quarter` property: `quarter: Q1 2024` → `quarter: Q2 2024`
+
+**Priority Board:**
+```yaml
+---
+kanban-sync: true
+kanban-sync-property-name: priority
+---
+```
+Updates the `priority` property: `priority: Low` → `priority: High`
+
+**Default Board:**
+```yaml
+---
+kanban-sync: true
+---
+```
+Updates the default `status` property: `status: To Do` → `status: Done`
+
+### Result
+The same linked note can have multiple properties updated by different boards:
+```yaml
+---
+title: "Feature Implementation"
+status: In Progress      # Updated by Status Board
+priority: High          # Updated by Priority Board
+quarter: Q2 2024        # Updated by Planning Board
+---
+```
+
+## Linked Note Update Mode
+
+Choose whether to update only the first linked note or all linked notes when a card is moved.
+
+### Update Modes
+
+**First Linked Note (Default):**
+- Updates only the first linked note in the card (top to bottom, left to right)
+- Optimal for simple workflows with one primary note per card
+- Example: `[[Note A]] and [[Note B]]` → Only Note A is updated
+
+**All Linked Notes:**
+- Updates all linked notes found anywhere in the card
+- Perfect for complex cards with multiple related notes
+- Example: `[[Note A]] and [[Note B]]` → Both notes are updated
+
+### Use Cases
+
+**First Mode - Best For:**
+- Simple task management
+- Single-responsibility cards
+- Performance-critical scenarios
+
+**All Mode - Best For:**
+- Complex project management
+- Multi-document workflows
+- Cards like:
+  ```
+  - [ ] [[Design Doc]] and [[Implementation Plan]] review
+  - [ ] Research phase
+    - [ ] Complete [[Market Research]]
+    - [ ] Analyze [[User Feedback]]
+  ```
+
 ## Performance Considerations
 
 This plugin is designed to minimize performance impact by:
@@ -145,7 +236,15 @@ If the plugin isn't working as expected:
    - Ensure the board has the required property set to `true` (boolean)
    - Verify the property name matches your settings
    - Enable debug mode to see which boards are monitored/skipped
-5. **Enable Debug Mode** temporarily and check the console (Ctrl+Shift+I) for logs
+5. **Check board-specific property settings** if enabled:
+   - Verify `kanban-sync-property-name` is set correctly in board frontmatter
+   - Use the "Refresh Now" button in settings after changing board properties
+   - Check that the target property exists or can be created in linked notes
+6. **Check linked note update mode**:
+   - Verify the correct mode is selected (First vs All linked notes)
+   - In "All" mode, check that all expected notes are being detected
+   - Enable debug mode to see which notes are found and processed
+7. **Enable Debug Mode** temporarily and check the console (Ctrl+Shift+I) for logs
 
 ## Compatibility
 
