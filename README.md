@@ -59,6 +59,7 @@ The plugin can be configured in the Settings tab:
 - **Debug mode**: Enable detailed logging to console (reduces performance, only use for troubleshooting)
 - **Selective board monitoring**: Enable to monitor only specific boards (see below)
 - **Board property name**: The frontmatter property to check when selective monitoring is enabled (default: "kanban-sync")
+- **Monitor inactive boards**: Enable monitoring of kanban boards even when not active/open (see [Inactive Board Monitoring](docs/INACTIVE_BOARD_MONITORING_DOCS.md))
 - **Allow board-specific property names**: Enable boards to specify custom property names via frontmatter
 - **Linked note update mode**: Choose between updating first note only or all notes in a card
 
@@ -210,13 +211,60 @@ Choose whether to update only the first linked note or all linked notes when a c
     - [ ] Analyze [[User Feedback]]
   ```
 
+## Inactive Board Monitoring
+
+⚠️ **Experimental Feature**: Monitor kanban boards even when they're not actively open in Obsidian.
+
+### Overview
+
+By default, the plugin only monitors the currently active kanban board for performance reasons. With inactive board monitoring enabled, the plugin can detect and respond to changes made to any kanban board file, including:
+
+- Changes made by other plugins (e.g., Tasks plugin context menu actions)
+- Direct editing of kanban board files
+- Automated modifications by scripts or templates
+
+### How It Works
+
+The plugin uses a **hybrid approach**:
+- **Active boards**: Continue using efficient DOM-based monitoring (unchanged)
+- **Inactive boards**: Use file-based monitoring to detect changes
+
+### Configuration
+
+1. Open plugin settings
+2. Enable "Monitor inactive boards"
+3. The plugin will automatically discover all kanban boards (files with `kanban-plugin` property)
+
+### Use Cases
+
+**Tasks Plugin Integration:**
+- Right-click on a task in a Tasks query
+- Select "Move to different column" from context menu
+- Linked note status updates automatically, even if the kanban board isn't open
+
+**Direct File Editing:**
+- Edit kanban board markdown files directly
+- Move cards between lanes in the raw markdown
+- Linked notes update when you save the file
+
+### Performance Impact
+
+- **Low-Medium**: Only processes files when they actually change
+- **Debounced**: File changes are debounced to prevent excessive processing
+- **Selective**: Only processes files with `kanban-plugin` property
+- **Optional**: Disabled by default for backward compatibility
+
+For detailed information, see [Inactive Board Monitoring Documentation](docs/INACTIVE_BOARD_MONITORING_DOCS.md).
+
 ## Performance Considerations
 
 This plugin is designed to minimize performance impact by:
 
-- Only monitoring the currently active Kanban board
-- Disconnecting observers when switching to other views
-- Processing a limited number of mutations
+- **Active Board Monitoring**: Only monitoring the currently active Kanban board by default
+- **Disconnecting observers**: Automatically disconnecting observers when switching to other views
+- **Limited mutation processing**: Processing a limited number of mutations to prevent overload
+- **Optional inactive monitoring**: Inactive board monitoring is disabled by default and only processes files when they change
+- **Intelligent caching**: Board registry and eligibility checks are cached to avoid repeated processing
 - Only updating notes when the status actually changes
 - Caching board eligibility checks to avoid repeated frontmatter reads
 - Minimal overhead when selective monitoring is disabled

@@ -28,6 +28,7 @@ interface KanbanStatusUpdaterSettings {
   boardPropertyName: string;
   allowBoardSpecificPropertyName: boolean;
   linkedNoteUpdateMode: 'first' | 'all';
+  monitorInactiveBoards: boolean;
 }
 
 const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
@@ -37,18 +38,24 @@ const DEFAULT_SETTINGS: KanbanStatusUpdaterSettings = {
   selectiveBoardMonitoring: false,  // Default to false for backward compatibility
   boardPropertyName: 'kanban-sync',  // Default property name to check
   allowBoardSpecificPropertyName: false,  // Default to false for backward compatibility
-  linkedNoteUpdateMode: 'first'  // Default to first note for backward compatibility
+  linkedNoteUpdateMode: 'first',  // Default to first note for backward compatibility
+  monitorInactiveBoards: false  // Default to false for backward compatibility and performance
 }
 
 export default class KanbanStatusUpdaterPlugin extends Plugin {
   settings: KanbanStatusUpdaterSettings;
-  
+
   // Track active observers to disconnect them when not needed
   private currentObserver: MutationObserver | null = null;
   private isProcessing = false;
   private activeKanbanBoard: HTMLElement | null = null;
   private activeBoardFile: any | null = null;  // TFile from Obsidian API
   private boardEligibilityCache = new Map<string, boolean>();  // Cache for board eligibility
+
+  // Inactive board monitoring components
+  public boardRegistry: BoardRegistry | null = null;
+  private inactiveBoardMonitor: InactiveBoardMonitor | null = null;
+  private kanbanContentParser: KanbanContentParser | null = null;
   
   async onload() {
       console.log('Loading Kanban Status Updater plugin');
@@ -80,7 +87,10 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       this.app.workspace.onLayoutReady(() => {
           this.checkForActiveKanbanBoard();
       });
-      
+
+      // Initialize inactive board monitoring if enabled
+      this.setupInactiveBoardMonitoring();
+
       // Add settings tab
       this.addSettingTab(new KanbanStatusUpdaterSettingTab(this.app, this));
   }
@@ -88,6 +98,10 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
   onunload() {
       // Disconnect any active observers to prevent memory leaks
       this.disconnectObservers();
+
+      // Clean up inactive board monitoring
+      this.cleanupInactiveBoardMonitoring();
+
       this.log('Plugin unloaded');
   }
   
@@ -140,6 +154,62 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
 
       // Re-detect the current board to ensure we have the latest file reference
       this.checkForActiveKanbanBoard();
+
+      // Refresh inactive board registry if monitoring is enabled
+      if (this.settings.monitorInactiveBoards && this.boardRegistry) {
+          this.boardRegistry.refreshBoardRegistry();
+      }
+  }
+
+  // Setup inactive board monitoring
+  setupInactiveBoardMonitoring() {
+      if (!this.settings.monitorInactiveBoards) {
+          this.log('Inactive board monitoring disabled');
+          return;
+      }
+
+      this.log('Setting up inactive board monitoring');
+
+      // Initialize components
+      this.kanbanContentParser = new KanbanContentParser();
+      this.boardRegistry = new BoardRegistry(this.app, this);
+      this.inactiveBoardMonitor = new InactiveBoardMonitor(this.app, this, this.kanbanContentParser);
+
+      // Register file modification listener
+      this.registerEvent(
+          this.app.vault.on('modify', this.onFileModified.bind(this))
+      );
+
+      // Initialize board registry
+      this.boardRegistry.initializeRegistry();
+  }
+
+  // Clean up inactive board monitoring
+  cleanupInactiveBoardMonitoring() {
+      if (this.inactiveBoardMonitor) {
+          this.inactiveBoardMonitor.cleanup();
+      }
+
+      this.boardRegistry = null;
+      this.inactiveBoardMonitor = null;
+      this.kanbanContentParser = null;
+  }
+
+  // Handle file modifications for inactive board monitoring
+  async onFileModified(file: any) {
+      // Only process if inactive monitoring is enabled
+      if (!this.settings.monitorInactiveBoards || !this.inactiveBoardMonitor) {
+          return;
+      }
+
+      // Skip if this is the active board (DOM monitoring handles it)
+      if (this.activeBoardFile?.path === file.path) {
+          this.log(`Skipping ${file.path} - active board handled by DOM monitoring`);
+          return;
+      }
+
+      // Process the file change
+      await this.inactiveBoardMonitor.processFileChange(file);
   }
 
   // Handle metadata cache changes
@@ -677,6 +747,289 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
   }
 }
 
+// BoardRegistry class to track all kanban board files
+class BoardRegistry {
+  private app: App;
+  private plugin: KanbanStatusUpdaterPlugin;
+  private kanbanBoards = new Map<string, any>(); // Map of file path to TFile
+  private lastScanTime = 0;
+  private scanCooldown = 5000; // 5 seconds cooldown between scans
+
+  constructor(app: App, plugin: KanbanStatusUpdaterPlugin) {
+    this.app = app;
+    this.plugin = plugin;
+  }
+
+  // Initialize the registry by scanning all files
+  async initializeRegistry() {
+    this.plugin.log('Initializing kanban board registry');
+    await this.scanForKanbanBoards();
+  }
+
+  // Refresh the registry
+  async refreshBoardRegistry() {
+    const now = Date.now();
+    if (now - this.lastScanTime < this.scanCooldown) {
+      this.plugin.log('Registry refresh skipped - cooldown active');
+      return;
+    }
+
+    this.plugin.log('Refreshing kanban board registry');
+    await this.scanForKanbanBoards();
+  }
+
+  // Scan vault for kanban board files
+  private async scanForKanbanBoards() {
+    this.kanbanBoards.clear();
+    const files = this.app.vault.getMarkdownFiles();
+
+    for (const file of files) {
+      if (await this.isKanbanBoard(file)) {
+        this.kanbanBoards.set(file.path, file);
+        this.plugin.log(`Registered kanban board: ${file.path}`);
+      }
+    }
+
+    this.lastScanTime = Date.now();
+    this.plugin.log(`Found ${this.kanbanBoards.size} kanban boards`);
+  }
+
+  // Check if a file is a kanban board
+  async isKanbanBoard(file: any): Promise<boolean> {
+    try {
+      const metadata = this.app.metadataCache.getFileCache(file);
+
+      if (!metadata || !metadata.frontmatter) {
+        return false;
+      }
+
+      // Check for kanban-plugin property (the key indicator)
+      return metadata.frontmatter['kanban-plugin'] !== undefined;
+    } catch (error) {
+      this.plugin.log(`Error checking if ${file.path} is kanban board: ${error.message}`);
+      return false;
+    }
+  }
+
+  // Get all registered kanban boards
+  getKanbanBoards(): Map<string, any> {
+    return new Map(this.kanbanBoards);
+  }
+
+  // Check if a specific file is a registered kanban board
+  isRegisteredKanbanBoard(filePath: string): boolean {
+    return this.kanbanBoards.has(filePath);
+  }
+}
+
+// KanbanContentParser class to parse kanban board content
+class KanbanContentParser {
+
+  // Extract card-lane relationships from kanban board content
+  extractCardsAndLanes(content: string): Array<{link: string, lane: string}> {
+    const cardLaneMap: Array<{link: string, lane: string}> = [];
+
+    try {
+      // Parse the kanban board JSON data
+      const kanbanData = this.parseKanbanData(content);
+
+      if (kanbanData && kanbanData.lanes) {
+        for (const lane of kanbanData.lanes) {
+          const laneName = lane.title || 'Untitled';
+
+          if (lane.cards) {
+            for (const card of lane.cards) {
+              const links = this.extractLinksFromCard(card);
+              for (const link of links) {
+                cardLaneMap.push({ link, lane: laneName });
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.log(`Error parsing kanban content: ${error.message}`);
+    }
+
+    return cardLaneMap;
+  }
+
+  // Parse kanban data from file content
+  private parseKanbanData(content: string): any {
+    try {
+      // Look for kanban data in the file
+      // The kanban plugin stores data in a specific format
+      const kanbanDataMatch = content.match(/```json\n([\s\S]*?)\n```/);
+
+      if (kanbanDataMatch) {
+        return JSON.parse(kanbanDataMatch[1]);
+      }
+
+      // Fallback: try to parse the entire content as JSON
+      return JSON.parse(content);
+    } catch (error) {
+      // If JSON parsing fails, try to extract from markdown structure
+      return this.parseMarkdownKanban(content);
+    }
+  }
+
+  // Parse markdown-style kanban boards
+  private parseMarkdownKanban(content: string): any {
+    const lanes: any[] = [];
+    const lines = content.split('\n');
+    let currentLane: any = null;
+
+    for (const line of lines) {
+      // Check for lane headers (## Lane Name)
+      const laneMatch = line.match(/^##\s+(.+)$/);
+      if (laneMatch) {
+        if (currentLane) {
+          lanes.push(currentLane);
+        }
+        currentLane = {
+          title: laneMatch[1].trim(),
+          cards: []
+        };
+        continue;
+      }
+
+      // Check for cards (lines with internal links)
+      if (currentLane && line.includes('[[')) {
+        const cardText = line.trim();
+        if (cardText) {
+          currentLane.cards.push({ text: cardText });
+        }
+      }
+    }
+
+    if (currentLane) {
+      lanes.push(currentLane);
+    }
+
+    return { lanes };
+  }
+
+  // Extract internal links from a card
+  private extractLinksFromCard(card: any): string[] {
+    const links: string[] = [];
+    const cardText = card.text || card.title || '';
+
+    // Extract [[internal links]]
+    const linkMatches = cardText.match(/\[\[([^\]]+)\]\]/g);
+    if (linkMatches) {
+      for (const match of linkMatches) {
+        const link = match.replace(/\[\[|\]\]/g, '');
+        // Handle links with display text: [[link|display]] -> link
+        const cleanLink = link.split('|')[0].trim();
+        if (cleanLink) {
+          links.push(cleanLink);
+        }
+      }
+    }
+
+    return links;
+  }
+}
+
+// InactiveBoardMonitor class to handle changes to inactive kanban boards
+class InactiveBoardMonitor {
+  private app: App;
+  private plugin: KanbanStatusUpdaterPlugin;
+  private contentParser: KanbanContentParser;
+  private processingQueue = new Map<string, NodeJS.Timeout>(); // Debounce processing
+  private debounceDelay = 500; // 500ms debounce
+
+  constructor(app: App, plugin: KanbanStatusUpdaterPlugin, contentParser: KanbanContentParser) {
+    this.app = app;
+    this.plugin = plugin;
+    this.contentParser = contentParser;
+  }
+
+  // Process a file change with debouncing
+  async processFileChange(file: any) {
+    // Clear existing timeout for this file
+    const existingTimeout = this.processingQueue.get(file.path);
+    if (existingTimeout) {
+      clearTimeout(existingTimeout);
+    }
+
+    // Set new timeout for debounced processing
+    const timeout = setTimeout(async () => {
+      await this.processFileChangeInternal(file);
+      this.processingQueue.delete(file.path);
+    }, this.debounceDelay);
+
+    this.processingQueue.set(file.path, timeout);
+  }
+
+  // Internal method to process file changes
+  private async processFileChangeInternal(file: any) {
+    try {
+      this.plugin.log(`Processing inactive board change: ${file.path}`);
+
+      // Check if this is a kanban board
+      if (!this.plugin.boardRegistry?.isRegisteredKanbanBoard(file.path)) {
+        // Check if it's a new kanban board
+        if (await this.plugin.boardRegistry?.isKanbanBoard(file)) {
+          this.plugin.log(`New kanban board detected: ${file.path}`);
+          this.plugin.boardRegistry?.refreshBoardRegistry();
+        } else {
+          // Not a kanban board, skip
+          return;
+        }
+      }
+
+      // Check if board should be monitored
+      if (!await this.plugin.shouldMonitorBoard(file)) {
+        this.plugin.log(`Board ${file.path} should not be monitored, skipping`);
+        return;
+      }
+
+      // Read file content
+      const content = await this.app.vault.read(file);
+
+      // Parse card-lane relationships
+      const cardLaneMap = this.contentParser.extractCardsAndLanes(content);
+
+      if (cardLaneMap.length === 0) {
+        this.plugin.log(`No cards with links found in ${file.path}`);
+        return;
+      }
+
+      this.plugin.log(`Found ${cardLaneMap.length} cards with links in ${file.path}`);
+
+      // Get the property name for this board
+      const propertyName = this.plugin.getPropertyNameForBoard(file);
+
+      // Update linked notes
+      for (const cardLane of cardLaneMap) {
+        this.plugin.log(`Updating ${cardLane.link} to status "${cardLane.lane}"`);
+        await this.plugin.updateNoteStatus(cardLane.link, cardLane.lane, propertyName);
+      }
+
+      // Show notification if enabled
+      if (this.plugin.settings.showNotifications && this.plugin.settings.debugMode) {
+        new Notice(`Updated ${cardLaneMap.length} notes from inactive board "${file.basename}"`, 3000);
+      }
+
+    } catch (error) {
+      this.plugin.log(`Error processing inactive board ${file.path}: ${error.message}`);
+
+      if (this.plugin.settings.showNotifications) {
+        new Notice(`⚠️ Error processing inactive board: ${error.message}`, 5000);
+      }
+    }
+  }
+
+  // Clean up any pending processing
+  cleanup() {
+    for (const timeout of this.processingQueue.values()) {
+      clearTimeout(timeout);
+    }
+    this.processingQueue.clear();
+  }
+}
+
 class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
   plugin: KanbanStatusUpdaterPlugin;
   private boardPropertyNameSetting: Setting;
@@ -774,6 +1127,42 @@ class KanbanStatusUpdaterSettingTab extends PluginSettingTab {
 
       // Set initial state of board property name setting
       this.updateBoardPropertyNameState(this.plugin.settings.selectiveBoardMonitoring);
+
+      new Setting(containerEl)
+          .setName('Monitor inactive boards')
+          .setDesc('Enable monitoring of kanban boards even when they are not active/open. This allows the plugin to detect changes made by other plugins or direct file editing. May impact performance with large vaults.')
+          .addToggle(toggle => toggle
+              .setValue(this.plugin.settings.monitorInactiveBoards)
+              .onChange(async (value) => {
+                  this.plugin.settings.monitorInactiveBoards = value;
+                  await this.plugin.saveSettings();
+
+                  // Restart monitoring with new settings
+                  this.plugin.cleanupInactiveBoardMonitoring();
+                  this.plugin.setupInactiveBoardMonitoring();
+
+                  if (value) {
+                      new Notice('Inactive board monitoring enabled - scanning for kanban boards...', 3000);
+                  } else {
+                      new Notice('Inactive board monitoring disabled', 3000);
+                  }
+              }));
+
+      // Add experimental feature warning for inactive board monitoring
+      const inactiveBoardWarning = containerEl.createDiv();
+      inactiveBoardWarning.style.marginTop = '-10px';
+      inactiveBoardWarning.style.marginBottom = '20px';
+      inactiveBoardWarning.style.fontSize = '0.9em';
+      inactiveBoardWarning.style.color = 'var(--text-muted)';
+      inactiveBoardWarning.style.backgroundColor = 'var(--background-secondary)';
+      inactiveBoardWarning.style.padding = '8px 12px';
+      inactiveBoardWarning.style.borderRadius = '4px';
+      inactiveBoardWarning.style.border = '1px solid var(--background-modifier-border)';
+      inactiveBoardWarning.innerHTML = `
+          <strong>⚠️ Experimental Feature</strong><br>
+          Inactive board monitoring is a new experimental feature. While it has been thoroughly tested,
+          it might not be as stable as other plugin features.
+      `;
 
       new Setting(containerEl)
           .setName('Allow board-specific property names')
