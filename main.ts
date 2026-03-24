@@ -7,7 +7,8 @@ import {
   Setting,
   stringifyYaml,
   WorkspaceLeaf,
-  View
+  View,
+  TFile
 } from 'obsidian';
 
 // Extended interfaces for Obsidian internal properties
@@ -55,6 +56,12 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       // Register DOM event listener for drag events - but only process if active leaf is Kanban
       this.registerDomEvent(document, 'dragend', this.onDragEnd.bind(this));
       this.log('Registered drag event listener');
+      
+      // Also listen for file changes - when kanban file is modified (e.g., archiving cards)
+      this.registerEvent(
+          this.app.metadataCache.on('changed', this.onKanbanFileChanged.bind(this))
+      );
+      this.log('Registered file change listener');
       
       // Watch for active leaf changes to only observe the current Kanban board
       this.registerEvent(
@@ -106,13 +113,71 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       this.checkForActiveKanbanBoard();
   }
   
+  // Handle kanban file changes - triggered when cards are archived or modified
+  onKanbanFileChanged(file: TFile) {
+      this.log(`File changed: ${file.path}`);
+      
+      // Check if this is a kanban file (has kanban-plugin frontmatter)
+      const metadata = this.app.metadataCache.getFileCache(file);
+      if (!metadata?.frontmatter || metadata.frontmatter['kanban-plugin'] !== 'board') {
+          return;
+      }
+      
+      this.log(`Kanban file changed: ${file.name}`);
+      
+      // Process all cards in this kanban board
+      this.processKanbanFile(file);
+  }
+  
+  // Process all cards in a kanban file and update their statuses
+  async processKanbanFile(file: TFile) {
+      try {
+          // Read the file content
+          const content = await this.app.vault.read(file);
+          
+          // Split by lanes (## headers)
+          const lines = content.split('\n');
+          let currentLane = '';
+          
+          for (const line of lines) {
+              // Match lane headers (## LaneName)
+              const laneMatch = line.match(/^##\s+(.+)$/);
+              if (laneMatch) {
+                  currentLane = laneMatch[1].trim();
+                  this.log(`Found lane: ${currentLane}`);
+                  continue;
+              }
+              
+              // Skip separators
+              if (line.trim() === '***' || line.trim().startsWith('%%')) {
+                  continue;
+              }
+              
+              // Match card links: - [ ] ![[NoteName]] or - [ ] [[NoteName]] or - [x] for done
+              const cardMatch = line.match(/- \[.?\] (!?\[\[([^\]|]+)(?:\|[^\]]+)?\]\])/);
+              if (cardMatch && currentLane) {
+                  const noteName = cardMatch[2].trim();
+                  this.log(`Found card: ${noteName} in lane: ${currentLane}`);
+                  
+                  // Update the note status
+                  await this.updateNoteStatus(noteName, currentLane);
+              }
+          }
+      } catch (error) {
+          this.log(`Error processing kanban file: ${error.message}`);
+      }
+  }
+  
   checkForActiveKanbanBoard() {
     // First disconnect any existing observers
     this.disconnectObservers();
     
     // Get the active leaf using the non-deprecated API
     const activeLeaf = this.app.workspace.getLeaf(false);
-    if (!activeLeaf) return;
+    if (!activeLeaf) {
+      this.log('No active leaf found');
+      return;
+    }
     
     try {
         // Find the content element safely
@@ -142,8 +207,23 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
             return;
         }
         
-        // Check if this is a Kanban board
-        const kanbanBoard = contentEl.querySelector('.kanban-plugin__board');
+        // Debug: log what's in the content
+        this.log('Content element found, checking for kanban...');
+        this.log('Content classes: ' + contentEl.className);
+        
+        // Check if this is a Kanban board - try multiple selectors
+        let kanbanBoard = contentEl.querySelector('.kanban-plugin__board');
+        
+        // If not found, try alternative selectors
+        if (!kanbanBoard) {
+          // Maybe it's wrapped differently with Archive
+          kanbanBoard = contentEl.querySelector('.kanban-plugin');
+        }
+        if (!kanbanBoard) {
+          // Look for any kanban-related element
+          kanbanBoard = contentEl.querySelector('[class*="kanban"]');
+        }
+        
         if (kanbanBoard) {
             this.log('Found active Kanban board, setting up observer');
             
@@ -184,7 +264,9 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
   }
   
   handleMutations(mutations: MutationRecord[]) {
-    if (!this.activeKanbanBoard) return;
+    if (!this.activeKanbanBoard) {
+      return;
+    }
     
     try {
         const max_mutations = 10;
@@ -425,10 +507,18 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
             return; 
           }
           
-          // Get column name from the lane header
-          const laneHeader = lane.querySelector('.kanban-plugin__lane-header-wrapper .kanban-plugin__lane-title');
+          // Get column name from the lane header - try multiple selectors
+          let laneHeader = lane.querySelector('.kanban-plugin__lane-header-wrapper .kanban-plugin__lane-title');
+          if (!laneHeader) {
+            // Try alternative selector for Archive sections
+            laneHeader = lane.querySelector('.kanban-plugin__lane-title');
+          }
+          if (!laneHeader) {
+            // Try getting the header from any h2 element in the lane
+            laneHeader = lane.querySelector('h2');
+          }
+          
           if (!laneHeader) { 
-            this.log('🚫 No laneHeader found for item');
             return; 
           }
           
