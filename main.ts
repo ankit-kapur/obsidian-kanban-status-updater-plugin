@@ -7,7 +7,8 @@ import {
   Setting,
   stringifyYaml,
   WorkspaceLeaf,
-  View
+  View,
+  TFile
 } from 'obsidian';
 
 // Extended interfaces for Obsidian internal properties
@@ -55,6 +56,12 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       // Register DOM event listener for drag events - but only process if active leaf is Kanban
       this.registerDomEvent(document, 'dragend', this.onDragEnd.bind(this));
       this.log('Registered drag event listener');
+      
+      // Also listen for file changes - when kanban file is modified (e.g., archiving cards)
+      this.registerEvent(
+          this.app.metadataCache.on('changed', this.onKanbanFileChanged.bind(this))
+      );
+      this.log('Registered file change listener');
       
       // Watch for active leaf changes to only observe the current Kanban board
       this.registerEvent(
@@ -106,13 +113,71 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       this.checkForActiveKanbanBoard();
   }
   
+  // Handle kanban file changes - triggered when cards are archived or modified
+  onKanbanFileChanged(file: TFile) {
+      this.log(`File changed: ${file.path}`);
+      
+      // Check if this is a kanban file (has kanban-plugin frontmatter)
+      const metadata = this.app.metadataCache.getFileCache(file);
+      if (!metadata?.frontmatter || metadata.frontmatter['kanban-plugin'] !== 'board') {
+          return;
+      }
+      
+      this.log(`Kanban file changed: ${file.name}`);
+      
+      // Process all cards in this kanban board
+      this.processKanbanFile(file);
+  }
+  
+  // Process all cards in a kanban file and update their statuses
+  async processKanbanFile(file: TFile) {
+      try {
+          // Read the file content
+          const content = await this.app.vault.read(file);
+          
+          // Split by lanes (## headers)
+          const lines = content.split('\n');
+          let currentLane = '';
+          
+          for (const line of lines) {
+              // Match lane headers (## LaneName)
+              const laneMatch = line.match(/^##\s+(.+)$/);
+              if (laneMatch) {
+                  currentLane = laneMatch[1].trim();
+                  this.log(`Found lane: ${currentLane}`);
+                  continue;
+              }
+              
+              // Skip separators
+              if (line.trim() === '***' || line.trim().startsWith('%%')) {
+                  continue;
+              }
+              
+              // Match card links: - [ ] ![[NoteName]] or - [ ] [[NoteName]] or - [x] for done
+              const cardMatch = line.match(/- \[.?\] (!?\[\[([^\]|]+)(?:\|[^\]]+)?\]\])/);
+              if (cardMatch && currentLane) {
+                  const noteName = cardMatch[2].trim();
+                  this.log(`Found card: ${noteName} in lane: ${currentLane}`);
+                  
+                  // Update the note status
+                  await this.updateNoteStatus(noteName, currentLane);
+              }
+          }
+      } catch (error) {
+          this.log(`Error processing kanban file: ${error.message}`);
+      }
+  }
+  
   checkForActiveKanbanBoard() {
     // First disconnect any existing observers
     this.disconnectObservers();
     
     // Get the active leaf using the non-deprecated API
     const activeLeaf = this.app.workspace.getLeaf(false);
-    if (!activeLeaf) return;
+    if (!activeLeaf) {
+      this.log('No active leaf found');
+      return;
+    }
     
     try {
         // Find the content element safely
@@ -142,8 +207,23 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
             return;
         }
         
-        // Check if this is a Kanban board
-        const kanbanBoard = contentEl.querySelector('.kanban-plugin__board');
+        // Debug: log what's in the content
+        this.log('Content element found, checking for kanban...');
+        this.log('Content classes: ' + contentEl.className);
+        
+        // Check if this is a Kanban board - try multiple selectors
+        let kanbanBoard = contentEl.querySelector('.kanban-plugin__board');
+        
+        // If not found, try alternative selectors
+        if (!kanbanBoard) {
+          // Maybe it's wrapped differently with Archive
+          kanbanBoard = contentEl.querySelector('.kanban-plugin');
+        }
+        if (!kanbanBoard) {
+          // Look for any kanban-related element
+          kanbanBoard = contentEl.querySelector('[class*="kanban"]');
+        }
+        
         if (kanbanBoard) {
             this.log('Found active Kanban board, setting up observer');
             
@@ -184,7 +264,9 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
   }
   
   handleMutations(mutations: MutationRecord[]) {
-    if (!this.activeKanbanBoard) return;
+    if (!this.activeKanbanBoard) {
+      return;
+    }
     
     try {
         const max_mutations = 10;
@@ -326,23 +408,96 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
       }
   }
   
+  /**
+   * Extract the note path from different link formats in Kanban:
+   * - [[NoteName]] - simple wikilink
+   * - [[NoteName|Display Text]] - wikilink with alias
+   * - ![[NoteName]] - embed
+   * - ![[NoteName|Display Text]] - embed with alias
+   * 
+   * IMPORTANT: Only look at the FIRST link in the item title, not links inside note content
+   */
+  extractLinkPath(itemElement: HTMLElement): string | null {
+      // Get the item title element - this contains the card's link
+      const titleElement = itemElement.querySelector('.kanban-plugin__item-title');
+      if (!titleElement) {
+          this.log('No .kanban-plugin__item-title found');
+          return null;
+      }
+      
+      // Strategy 1: Look for EMBEDS first (![[NoteName]]) - these are most common in Kanban
+      // Check for .internal-embed OR any element with src attribute starting with ^
+      const embedLink = titleElement.querySelector('.internal-embed, [src^="^"], [data-src]');
+      if (embedLink) {
+          // Check various possible attributes for the link path
+          const src = embedLink.getAttribute('src') || embedLink.getAttribute('data-src');
+          const alt = embedLink.getAttribute('alt');
+          
+          this.log(`Found embed in title: src: ${src}, alt: ${alt}`);
+          
+          if (src) {
+              // src might be ^filename - extract just the name
+              const cleanSrc = src.replace(/^[!^]|\^.*$/g, '');
+              if (cleanSrc && cleanSrc !== '^') {
+                  return cleanSrc;
+              }
+          }
+          if (alt) {
+              return alt;
+          }
+      }
+      
+      // Strategy 2: Look for regular internal links [[NoteName]]
+      const internalLink = titleElement.querySelector('a.internal-link');
+      if (internalLink) {
+          const dataHref = internalLink.getAttribute('data-href');
+          const href = internalLink.getAttribute('href');
+          
+          this.log(`Found internal link in title: ${internalLink.textContent}, data-href: ${dataHref}, href: ${href}`);
+          
+          // Only return if it looks like a valid note path (not containing spaces or slashes that indicate content links)
+          if (dataHref && !dataHref.includes(' ')) {
+              return dataHref;
+          }
+          if (href && !href.startsWith('#') && !href.includes('://') && !href.includes(' ')) {
+              return href;
+          }
+      }
+      
+      // Strategy 3: Parse the title text as fallback
+      const titleText = titleElement.textContent || '';
+      this.log(`Title text: ${titleText}`);
+      
+      // Match ![[NoteName]] or ![[NoteName|Alias]] pattern first (embeds)
+      const embedMatch = titleText.match(/!\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/);
+      if (embedMatch) {
+          const noteName = embedMatch[1].trim();
+          this.log(`Found embed in title text: ${noteName}`);
+          return noteName;
+      }
+      
+      // Match [[NoteName]] or [[NoteName|Alias]] pattern
+      const wikiLinkMatch = titleText.match(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/);
+      if (wikiLinkMatch) {
+          const noteName = wikiLinkMatch[1].trim();
+          this.log(`Found wikilink in title text: ${noteName}`);
+          return noteName;
+      }
+      
+      this.log('No link found in title');
+      return null;
+  }
+  
   processKanbanItem(itemElement: HTMLElement) { // itemElement will be of class `kanban-plugin__item`
       try {
 
-          // TODO: Select the title
-          const internalLink = itemElement.querySelector('.kanban-plugin__item-title .kanban-plugin__item-markdown a.internal-link');
+          // Extract link path using new multi-strategy method
+          const linkPath = this.extractLinkPath(itemElement);
           
-          if (!internalLink) {
-            this.log('🚫 No internal link found in item');
+          if (!linkPath) {
+            this.log('🚫 Could not extract link path from item');
             return;
           }
-          this.log(`Found internal link: ${internalLink.textContent}`);
-          
-          // Get the link path from data-href or href attribute
-          const linkPath = internalLink.getAttribute('data-href') || 
-                          internalLink.getAttribute('href');
-                          
-          if (!linkPath) return;
           this.log(`🔗 Link path: ${linkPath}`);
 
           // Find the lane (column) this item is in
@@ -352,10 +507,18 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
             return; 
           }
           
-          // Get column name from the lane header
-          const laneHeader = lane.querySelector('.kanban-plugin__lane-header-wrapper .kanban-plugin__lane-title');
+          // Get column name from the lane header - try multiple selectors
+          let laneHeader = lane.querySelector('.kanban-plugin__lane-header-wrapper .kanban-plugin__lane-title');
+          if (!laneHeader) {
+            // Try alternative selector for Archive sections
+            laneHeader = lane.querySelector('.kanban-plugin__lane-title');
+          }
+          if (!laneHeader) {
+            // Try getting the header from any h2 element in the lane
+            laneHeader = lane.querySelector('h2');
+          }
+          
           if (!laneHeader) { 
-            this.log('🚫 No laneHeader found for item');
             return; 
           }
           
