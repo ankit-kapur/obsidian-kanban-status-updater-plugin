@@ -110,8 +110,8 @@ export default class KanbanStatusUpdaterPlugin extends Plugin {
     // First disconnect any existing observers
     this.disconnectObservers();
     
-    // Get the active leaf using the non-deprecated API
-    const activeLeaf = this.app.workspace.getLeaf(false);
+    // Get the active leaf (getLeaf(false) creates a new tab when the current tab is pinned)
+    const activeLeaf = this.app.workspace.getMostRecentLeaf();
     if (!activeLeaf) return;
     
     try {
